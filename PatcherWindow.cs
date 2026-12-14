@@ -93,6 +93,9 @@ namespace StarfieldMutagenMultiTool
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             Text = $"All-in-One Patcher {Program.AppVersion}";
+            // Title bar and taskbar: the exe's own icon (ApplicationIcon in the .csproj). If it can't be read, the default stays.
+            try { if (Environment.ProcessPath is string exePath && Icon.ExtractAssociatedIcon(exePath) is Icon exeIcon) Icon = exeIcon; }
+            catch (Exception) { }
             Font = new Font("Segoe UI", 9.5f);
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1000, 900);

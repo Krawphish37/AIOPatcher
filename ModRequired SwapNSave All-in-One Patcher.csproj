@@ -15,6 +15,8 @@
 		<!-- The release version. The window title, help and run log read it from here (Program.AppVersion), so change it only here. -->
 		<Version>1.0.0</Version>
 		<StartupObject>StarfieldMutagenMultiTool.Program</StartupObject>
+		<!-- The exe's icon (file list, shortcuts); the window takes it from the exe. Made from MRSNSAIO.ico: square, transparent, sizes 16 to 256 -->
+		<ApplicationIcon>AIOPatcher.ico</ApplicationIcon>
 		
 		<!-- Self-Contained Output Configuration -->
 		<PublishSingleFile>true</PublishSingleFile>
