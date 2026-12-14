@@ -2,7 +2,7 @@
 
 One program that builds compatibility patches (`.esm`) for a Starfield weapon or armor mod: SwapNSave, SwapNSavePlus and ModRequired loose-mod patches, Magnetic Weapon Holsters keywords, and Mk.II/Mk.III integration for DarkStar - Total Gameplay Overhaul 2.1 and DarkStar Manufacturing 3.0. It also has two utilities: DSTGO UI Declutter and an OMOD Merger.
 
-**Players:** you don't need this source. The ready-made `AIOPatcher.exe` needs nothing installed, and its `README.txt` explains every option. Version 1.0 is in testing now and will be on Nexus Mods.
+**Players:** you don't need this source. Download the ready-made program from the [Releases page](https://github.com/Krawphish37/AIOPatcher/releases/latest): unzip it and double-click `AIOPatcher.exe`. It needs nothing installed, and its `README.txt` explains every option.
 
 This repository is the source code, published under the GNU General Public License v3 (`LICENSE`).
 
