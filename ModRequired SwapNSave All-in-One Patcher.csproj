@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net10.0-windows</TargetFramework>
+		<UseWindowsForms>true</UseWindowsForms>
+		<!-- Version-free exe path, bin\(Configuration)\win-x64\, so run_patcher.ps1 survives .NET upgrades -->
+		<OutputPath>bin\$(Configuration)\</OutputPath>
+		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<!-- This dictates the name of the final .exe file -->
+		<AssemblyName>AIOPatcher</AssemblyName>
+		<!-- The release version. The window title, help and run log read it from here (Program.AppVersion), so change it only here. -->
+		<Version>1.0.0</Version>
+		<StartupObject>StarfieldMutagenMultiTool.Program</StartupObject>
+		
+		<!-- Self-Contained Output Configuration -->
+		<PublishSingleFile>true</PublishSingleFile>
+		<SelfContained>true</SelfContained>
+		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+		<!-- Compressed single file: less than half the size, same patches byte for byte (notes/program/net10_build_test.md) -->
+		<EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+		<!-- Debug info inside the exe (about 75 KB): error reports show file and line numbers, and there is no separate .pdb to lose -->
+		<DebugType>embedded</DebugType>
+		<!-- Error reports show "AIOPatcher\PatchRun.cs:line N", not the build folder on the developer's PC -->
+		<PathMap>$(MSBuildProjectDirectory)=AIOPatcher</PathMap>
+	</PropertyGroup>
+
+	<!-- WinForms adds these as global usings; they clash with Mutagen record names (Message, Region...). The window file names them itself. -->
+	<ItemGroup>
+		<Using Remove="System.Windows.Forms" />
+		<Using Remove="System.Drawing" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Mutagen.Bethesda.Starfield" Version="0.55.0-fixes.31" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Compile Remove="scratch\**" />
+		<Compile Remove="Resolver\**" />
+		<Compile Remove="Analyzer\**" />
+		<Compile Remove="Tools\**" />
+		<Compile Remove="TempRunner\**" />
+		<Compile Remove="KeywordDumper\**" />
+		<Compile Remove="CheckWeaps\**" />
+		<Compile Remove="dump_enum.cs" />
+		<Compile Remove="test5.cs" />
+	</ItemGroup>
+
+
+
+	<ItemGroup>
+		<Compile Remove="ConflictScanner.cs" />
+	</ItemGroup>
+</Project>
