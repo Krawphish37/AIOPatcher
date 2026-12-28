@@ -40,13 +40,14 @@ namespace StarfieldMutagenMultiTool
     {
         public static ModKey TargetModKey;
 
-        // "1.0", from <Version> in the .csproj: shown in the window title, --help and at the start of every run's log.
+        // "1.0" or "1.0.1", from <Version> in the .csproj: shown in the window title, --help and at the start of every run's log.
         public static string AppVersion
         {
             get
             {
                 var v = typeof(Program).Assembly.GetName().Version;
-                return v == null ? "" : $"{v.Major}.{v.Minor}";
+                if (v == null) return "";
+                return v.Build > 0 ? $"{v.Major}.{v.Minor}.{v.Build}" : $"{v.Major}.{v.Minor}";
             }
         }
 
@@ -97,20 +98,14 @@ namespace StarfieldMutagenMultiTool
             } catch { }
         }
 
-        // Starfield's Data folder (Steam, registry or Game Pass, found by Mutagen). False, with a message, when it can't be found.
+        // Starfield's Data folder (DataFolder.cs says which one). False, with a message, when it can't be found.
         internal static bool TryGetDataDirectory(out string dataDirectory)
         {
-            dataDirectory = "";
-            try
-            {
-                if (new Mutagen.Bethesda.Installs.GameLocator().TryGetDataDirectory(GameRelease.Starfield, out var found) && Directory.Exists(found.Path))
-                {
-                    dataDirectory = found.Path;
-                    return true;
-                }
-            }
-            catch (Exception) { } // a broken registry entry or unreadable folder counts as "not found"
-            CPrint("\n[Error] Couldn't find Starfield's Data folder. Make sure Starfield is installed (Steam or Game Pass) and has been started once.");
+            dataDirectory = DataFolder.Find();
+            if (dataDirectory.Length > 0) return true;
+            CPrint(DataFolder.Named.Length > 0
+                ? $"\n[Error] There is no Starfield.esm in '{DataFolder.Named}'. Name Starfield's folder or its Data folder."
+                : "\n[Error] Couldn't find Starfield's Data folder. Make sure Starfield is installed (Steam or Game Pass) and has been started once, or name the folder with --data \"<folder>\".");
             return false;
         }
 
@@ -182,6 +177,21 @@ namespace StarfieldMutagenMultiTool
             System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
             System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 
+            // --data "<folder>": another copy of the game than the installed one. Taken out here, so every other flag, and a plain
+            // start (the window), work as before. In MO2 it can stand in the program's Arguments box.
+            int dataIndex = Array.IndexOf(args, "--data");
+            if (dataIndex >= 0)
+            {
+                DataFolder.Named = dataIndex + 1 < args.Length ? args[dataIndex + 1].Trim().Trim('"') : "";
+                if (DataFolder.Named.Length == 0 || DataFolder.Named.StartsWith("--") || DataFolder.Named.Contains('"'))
+                {
+                    CPrint("\n[Error] --data needs a folder after it, for example --data \"D:\\Stock Game\" (no backslash at the end).");
+                    Environment.ExitCode = 1;
+                    return;
+                }
+                args = args.Take(dataIndex).Concat(args.Skip(dataIndex + 2)).ToArray();
+            }
+
             if (args.Length > 0 && args[0] == "--dsm-calibrate") {
                 DsmPatchGenerator.RunCalibration(); // dev only: re-fits the DSM quality curve from DarkStar_Manufacturing.esm
                 return;
@@ -223,6 +233,8 @@ namespace StarfieldMutagenMultiTool
                     Console.WriteLine("  --declutter            Run DSTGO UI Declutter Utility");
                     Console.WriteLine("  --omodmerger           Run OMOD Merger (whole load order, writes omod_merger_patch.esm)");
                     Console.WriteLine("  --console              Open the console menu instead of the window");
+                    Console.WriteLine("  --data <folder>        Starfield's folder or its Data folder, when it isn't the installed game (a copied \"Stock Game\");");
+                    Console.WriteLine("                         works with every option above, and alone with the window");
                     Console.WriteLine();
                     Console.WriteLine("Automation Flags (Headless Mode):");
                     Console.WriteLine("  --multiplier <float>   Force Global DPS Multiplier");
@@ -478,6 +490,7 @@ namespace StarfieldMutagenMultiTool
                 bool isPureOmodMerger = choices.IsPureOmodMerger;
 
                 string targetInput = "";
+                string givenPath = ""; // a full path names that very file, also when Data has a plugin of the same name
                 if (isPureOmodMerger)
                 {
                     targetInput = "patch.esm";
@@ -490,7 +503,11 @@ namespace StarfieldMutagenMultiTool
                     targetInput = typedTarget.Trim();
                     if (args.Length <= 1) Console.WriteLine(); // Blank line under prompt
                     targetInput = targetInput.Trim('"');
-                    if (targetInput.Contains("\\") || targetInput.Contains("/")) targetInput = Path.GetFileName(targetInput);
+                    if (targetInput.Contains("\\") || targetInput.Contains("/"))
+                    {
+                        givenPath = Path.GetFullPath(targetInput);
+                        targetInput = Path.GetFileName(targetInput);
+                    }
                 }
 
                 if (string.IsNullOrWhiteSpace(targetInput))
@@ -507,11 +524,12 @@ namespace StarfieldMutagenMultiTool
                     WaitForKey();
                     continue;
                 }
-                string targetPath = Path.Combine(dataDirectory, targetInput);
+                string targetPath = givenPath.Length > 0 ? givenPath : Path.Combine(dataDirectory, targetInput);
 
                 if (!File.Exists(targetPath) && !isPureOmodMerger)
                 {
-                    CPrint($"\n[Warning] Could not find '{targetInput}' in the Data folder.");
+                    CPrint(givenPath.Length > 0 ? $"\n[Warning] Could not find '{givenPath}'." : $"\n[Warning] Could not find '{targetInput}' in the Data folder.");
+                    DataFolder.PrintMo2Hint();
                     Console.Write($"Please paste the FULL PATH to the mod file:\n> ");
                     string fallbackInput = Console.ReadLine()?.Trim() ?? string.Empty;
                     Console.WriteLine(); // Blank line under prompt
@@ -525,6 +543,7 @@ namespace StarfieldMutagenMultiTool
                         WaitForKey();
                         continue;
                     }
+                    targetInput = Path.GetFileName(targetPath); // the pasted file's name counts, not the one typed before
                 }
                 
 
@@ -1202,7 +1221,7 @@ namespace StarfieldMutagenMultiTool
             patchMod.ModHeader.Flags |= Mutagen.Bethesda.Starfield.StarfieldModHeader.HeaderFlag.Master;
         }
 
-        // For a mod read straight from disk because it isn't in the load order (target or darkstar.esm fallback).
+        // For a mod read straight from disk because it isn't in the load order (a target picked outside Data).
         // Without this, Mutagen has no size or sort position for it and refuses to write the patch.
         public void AddExtraMaster(Mutagen.Bethesda.Starfield.IStarfieldModGetter? mod)
         {

@@ -13,7 +13,7 @@
 		<!-- This dictates the name of the final .exe file -->
 		<AssemblyName>AIOPatcher</AssemblyName>
 		<!-- The release version. The window title, help and run log read it from here (Program.AppVersion), so change it only here. -->
-		<Version>1.0.0</Version>
+		<Version>1.0.1</Version>
 		<StartupObject>StarfieldMutagenMultiTool.Program</StartupObject>
 		<!-- The exe's icon (file list, shortcuts); the window takes it from the exe. Made from MRSNSAIO.ico: square, transparent, sizes 16 to 256 -->
 		<ApplicationIcon>AIOPatcher.ico</ApplicationIcon>
@@ -24,6 +24,8 @@
 		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
 		<!-- Compressed single file: less than half the size, same patches byte for byte (notes/program/net10_build_test.md) -->
 		<EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+		<!-- .NET marks every exe as CET compatible since .NET 9. Mod Organizer 2 can't start such a program: it crashed before the window opened (notes/program/mo2_test.md) -->
+		<CETCompat>false</CETCompat>
 		<!-- Debug info inside the exe (about 75 KB): error reports show file and line numbers, and there is no separate .pdb to lose -->
 		<DebugType>embedded</DebugType>
 		<!-- Error reports show "AIOPatcher\PatchRun.cs:line N", not the build folder on the developer's PC -->

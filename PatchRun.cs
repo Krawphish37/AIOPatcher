@@ -1,4 +1,5 @@
 using Mutagen.Bethesda;
+using Mutagen.Bethesda.Environments;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Exceptions;
 using Mutagen.Bethesda.Plugins.Order;
@@ -153,10 +154,48 @@ namespace StarfieldMutagenMultiTool
         }
 
         // The target can't be read (Mutagen refused it, or the file is broken): no patch is written, and the run ends with an error.
-        static void PrintTargetRefused(string targetName, string reason)
+        static void PrintTargetRefused(string targetName, string reason, string whatFor = "patched")
         {
-            Program.CPrint($"\n[Error] {targetName} can't be patched: {reason}");
+            Program.CPrint($"\n[Error] {targetName} can't be {whatFor}: {reason}");
             Program.CPrint("No patch was written.");
+        }
+
+        // darkstar.esm or DSM is in the Data folder, but the load order couldn't take it: says why (a plugin it needs, or the file itself).
+        internal static PatchRunResult PrintNotLoaded(IGameEnvironment<IStarfieldMod, IStarfieldModGetter> env, string path, string dataDirectory)
+        {
+            string name = Path.GetFileName(path);
+            if (MastersLoaded(env, path, name, dataDirectory, "used"))
+            {
+                PrintTargetRefused(name, env.LoadOrder.GetLoadErrors().FirstOrDefault(e => e.ModKey == ModKey.FromNameAndExtension(name))?.Reason ?? "the file could not be read.", "used");
+            }
+            return PatchRunResult.Error;
+        }
+
+        // False, with a message, when a master of the target isn't loaded: Mutagen would stop with a text for programmers, or give a
+        // master it left out the wrong size and read the target's FormIDs wrong.
+        static bool MastersLoaded(IGameEnvironment<IStarfieldMod, IStarfieldModGetter> env, string targetPath, string targetName, string dataDirectory, string whatFor = "patched")
+        {
+            var loadErrors = env.LoadOrder.GetLoadErrors();
+            string Why(ModKey master) =>
+                !File.Exists(Path.Combine(dataDirectory, master.FileName)) ? $"{master.FileName} isn't in the Data folder"
+                : loadErrors.FirstOrDefault(e => e.ModKey == master) is { } error ? $"{master.FileName} couldn't be loaded ({error.Reason})"
+                : $"{master.FileName} is in the Data folder, but it isn't enabled or a plugin it needs is missing";
+
+            List<string> missing;
+            try
+            {
+                missing = Mutagen.Bethesda.Plugins.Masters.MasterReferenceCollection.FromPath(targetPath, GameRelease.Starfield).Masters
+                    .Select(m => m.Master)
+                    .Where(m => env.LoadOrder.ListedOrder.FirstOrDefault(l => l.ModKey == m)?.Mod == null)
+                    .Select(Why)
+                    .ToList();
+            }
+            catch (Exception) { return true; } // not a readable plugin: the read that follows says what is wrong with it
+            if (missing.Count == 0) return true;
+
+            PrintTargetRefused(targetName, $"a plugin it needs isn't loaded: {string.Join("; ", missing)}.", whatFor);
+            DataFolder.PrintMo2Hint();
+            return false;
         }
 
         // Why a direct read failed, in the words Mutagen's load order uses for a dropped plugin (LoadOrderErrors).
@@ -175,7 +214,7 @@ namespace StarfieldMutagenMultiTool
         public static PatchRunResult Execute(PatchChoices c, Func<string, bool> confirmOverwrite)
         {
             string targetInput = c.TargetInput;
-            string targetPath = c.TargetPath;
+            string targetPath = Path.GetFullPath(c.TargetPath); // the loader would look for a relative path inside Data
             string dataDirectory = c.DataDirectory;
             string patchPrefix = c.PatchPrefix;
             bool enableTGO = c.EnableTGO;
@@ -207,6 +246,7 @@ namespace StarfieldMutagenMultiTool
             Program.CPrint($"\n[System] All-in-One Patcher {Program.AppVersion}");
             Console.WriteLine($"\nTarget Mod Name: {targetInput}");
             Console.WriteLine($"Output Mod Name: {outputModName}");
+            Console.WriteLine($"Data Folder: {dataDirectory}{(DataFolder.Note.Length > 0 ? $" ({DataFolder.Note})" : "")}");
             Console.WriteLine("\nSelections:");
             if (patchPrefix != "None") Console.WriteLine($"  - {patchPrefix}");
             if (enableTGO) Console.WriteLine("  - DarkStar - Total Gameplay Overhaul 2.1 (DSTGO)");
@@ -239,19 +279,23 @@ namespace StarfieldMutagenMultiTool
                 if (enableTGO) rootPlugins.Add("darkstar.esm");
                 if (enableDSM) rootPlugins.Add(DsmPatchGenerator.DsmFileName);
             }
-            using var env = LoadOrderLoader.Build(dataDirectory, outputModName, rootPlugins);
+            // A target picked outside Data is read from the picked file, never from a plugin of the same name in Data.
+            bool pickedOutsideData = !isPureOmodMerger && !DataFolder.Same(Path.GetDirectoryName(targetPath), dataDirectory);
+            using var env = LoadOrderLoader.Build(dataDirectory, outputModName, rootPlugins, pickedOutsideData ? targetInput : null);
 
             // Mutagen (fixes.17) leaves out a plugin it can't read, such as one whose records share a FormID, and every
             // plugin that needs it as a master; the rest loads. Say which ones, and why.
             var loadErrors = env.LoadOrder.GetLoadErrors();
+            var targetError = isPureOmodMerger ? null : loadErrors.FirstOrDefault(e => e.ModKey == Program.TargetModKey);
             foreach (var loadError in loadErrors)
             {
-                Program.CPrint($"  -> [Warning] {loadError.ModKey.FileName} was not loaded: {loadError.Reason}");
+                if (loadError != targetError) Program.CPrint($"  -> [Warning] {loadError.ModKey.FileName} was not loaded: {loadError.Reason}");
             }
 
             if (!isPureOmodMerger)
             {
-                var targetError = loadErrors.FirstOrDefault(e => e.ModKey == Program.TargetModKey);
+                // The masters first: when one isn't enabled, that is why the target couldn't be read, and it is said in plain words here
+                if (!MastersLoaded(env, targetPath, targetInput, dataDirectory)) return PatchRunResult.Error;
                 if (targetError != null)
                 {
                     PrintTargetRefused(targetInput, targetError.Reason);
@@ -265,12 +309,18 @@ namespace StarfieldMutagenMultiTool
                 MasterFlagsLookup = new NativeMasterFlagCache(env.LoadOrder)
             };
 
+            // A target picked outside Data is read as an overlay, as the load order reads its own plugins. A full import (CreateFromBinary)
+            // must not be used here: on Mutagen fixes.31, records copied from one can be written with wrong bytes
+            // (scxWeapon_Handcannon_Hawkmoon (000002:sfc3drifter.esm) became ..._Thorn (000003); notes/program/mo2_test.md).
+            using var readFiles = new Noggog.DisposableBucket(); // an overlay holds its file open until the run ends
             if (targetMod == null && !isPureOmodMerger)
             {
-                Program.CPrint($"  -> [Warning] {targetInput} not found in Load Order. Loading directly from binary...");
+                Program.CPrint($"  -> [System] Reading {targetPath}");
                 try
                 {
-                    targetMod = StarfieldMod.CreateFromBinary(targetPath, StarfieldRelease.Starfield, readParams);
+                    var overlay = StarfieldMod.CreateFromBinaryOverlay(targetPath, StarfieldRelease.Starfield, readParams);
+                    readFiles.Add(overlay);
+                    targetMod = overlay;
                 }
                 catch (Exception ex)
                 {
@@ -306,13 +356,10 @@ namespace StarfieldMutagenMultiTool
                     IStarfieldModGetter? dsMod = env.LoadOrder.ListedOrder.FirstOrDefault(m => m.ModKey == dsModKey)?.Mod;
                     if (dsMod == null) {
                         string dsPath = Path.Combine(dataDirectory, "darkstar.esm");
-                        if (!File.Exists(dsPath))
-                        {
-                            Program.CPrint("\n[Error] darkstar.esm was not found in the Data folder. Install DarkStar - Total Gameplay Overhaul 2.1 first.");
-                            return PatchRunResult.DarkStarMissing;
-                        }
-                        Console.WriteLine($"  -> [System] Target records loaded. Loading DarkStar master: {dsPath}");
-                        dsMod = StarfieldMod.CreateFromBinary(dsPath, StarfieldRelease.Starfield, readParams, importMask: new GroupMask(true) { ResearchProjects = false });
+                        if (File.Exists(dsPath)) return PrintNotLoaded(env, dsPath, dataDirectory);
+                        Program.CPrint("\n[Error] darkstar.esm was not found in the Data folder. Install DarkStar - Total Gameplay Overhaul 2.1 first.");
+                        DataFolder.PrintMo2Hint();
+                        return PatchRunResult.DarkStarMissing;
                     }
                     if (!IsSupportedVersion(dsMod, "DarkStar - Total Gameplay Overhaul", TgoVersion)) return PatchRunResult.UnsupportedVersion;
                     state.DarkstarMod = dsMod;
@@ -326,13 +373,10 @@ namespace StarfieldMutagenMultiTool
                     if (dsmMod == null)
                     {
                         string dsmPath = Path.Combine(dataDirectory, DsmPatchGenerator.DsmFileName);
-                        if (!File.Exists(dsmPath))
-                        {
-                            Program.CPrint($"\n[Error] {DsmPatchGenerator.DsmFileName} was not found in the Data folder. Install DarkStar Manufacturing 3.0 first.");
-                            return PatchRunResult.DsmMissing;
-                        }
-                        Console.WriteLine($"  -> [System] Target records loaded. Loading DarkStar Manufacturing master: {dsmPath}");
-                        dsmMod = DsmPatchGenerator.LoadDsmFromFile(dsmPath, readParams);
+                        if (File.Exists(dsmPath)) return PrintNotLoaded(env, dsmPath, dataDirectory);
+                        Program.CPrint($"\n[Error] {DsmPatchGenerator.DsmFileName} was not found in the Data folder. Install DarkStar Manufacturing 3.0 first.");
+                        DataFolder.PrintMo2Hint();
+                        return PatchRunResult.DsmMissing;
                     }
                     if (!IsSupportedVersion(dsmMod, "DarkStar Manufacturing", DsmVersion)) return PatchRunResult.UnsupportedVersion;
                     state.DsmMod = dsmMod;
@@ -373,11 +417,9 @@ namespace StarfieldMutagenMultiTool
             Program.CPrint($"  -> [System] Post-Processing: Resolving Masters via Native Environment Cache...");
 
             // Mutagen builds the master list from the patch's own references when it writes.
-            // The target or darkstar.esm only need registering if they were read from outside the load order.
+            // Only a target picked outside Data needs registering: everything else comes from the load order.
             var masterFlagCache = new NativeMasterFlagCache(env.LoadOrder);
             masterFlagCache.AddExtraMaster(targetMod);
-            masterFlagCache.AddExtraMaster(state.DarkstarMod);
-            masterFlagCache.AddExtraMaster(state.DsmMod);
             var writeParams = masterFlagCache.CreateWriteParameters();
 
             // 4. Save to Disk
@@ -407,6 +449,7 @@ namespace StarfieldMutagenMultiTool
                 Program.CPrint($" - Added {logicName} compatibility.");
             }
             Console.WriteLine("=================================================================================");
+            DataFolder.PrintMo2PatchNote(outputPath);
 
             return PatchRunResult.Success;
         }

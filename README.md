@@ -39,8 +39,12 @@ dotnet publish "ModRequired SwapNSave All-in-One Patcher.csproj" -c Release -o p
 - Double-click: the window.
 - `AIOPatcher.exe --console`: the text menu.
 - `AIOPatcher.exe --help`: every command-line option, e.g. `AIOPatcher.exe --dstgo MyMod.esm --multiplier 1`.
+- `AIOPatcher.exe --data "<folder>"`: work on another copy of the game than the installed one.
 
 Close SF1Edit/xEdit and Vortex before running; they lock `.esm` files. The patch is written next to the target mod. It's written to a temporary file first and swapped in at the end, so an interrupted run never leaves a broken patch.
+
+## With Mod Organizer 2
+MO2 shows your mods only to programs it starts, so add `AIOPatcher.exe` to MO2's program list and run it from there (since 1.0.1; version 1.0 crashed there on newer PCs). A new patch lands in MO2's Overwrite; check its box in the Plugins tab. A copied game folder ("Stock Game") is found through MO2's settings, and the window's **Change...** button or `--data` names another one. The steps are in the zip's `README.txt`.
 
 ## Credits
 - Built on [Mutagen](https://github.com/Mutagen-Modding/Mutagen) by Noggog and contributors.

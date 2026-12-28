@@ -26,6 +26,7 @@ namespace StarfieldMutagenMultiTool
             try
             {
                 Console.WriteLine($"[System] All-in-One Patcher {Program.AppVersion}");
+                Console.WriteLine($"Data Folder: {dataFolder}{(DataFolder.Note.Length > 0 ? $" ({DataFolder.Note})" : "")}");
                 Console.WriteLine("[UIDeclutter] Loading environment for darkstar.esm...");
                 using var env = LoadOrderLoader.Build(dataFolder, patchName, new[] { "darkstar.esm" });
 
@@ -34,7 +35,10 @@ namespace StarfieldMutagenMultiTool
 
                 if (darkStarMod == null)
                 {
-                    Console.WriteLine("[Error] darkstar.esm was not found in the load order. Install and enable DarkStar - Total Gameplay Overhaul 2.1 first.");
+                    string dsPath = Path.Combine(dataFolder, "darkstar.esm");
+                    if (File.Exists(dsPath)) return PatchRun.PrintNotLoaded(env, dsPath, dataFolder);
+                    Console.WriteLine("[Error] darkstar.esm was not found in the Data folder. Install DarkStar - Total Gameplay Overhaul 2.1 first.");
+                    DataFolder.PrintMo2Hint();
                     return PatchRunResult.DarkStarMissing;
                 }
                 if (starfieldMod == null)
@@ -120,6 +124,7 @@ namespace StarfieldMutagenMultiTool
                     var written = PatchRun.WritePatchSafely(patchMod, patchPath, writeParams, patchName);
                     if (written != PatchRunResult.Success) return written;
                     Console.WriteLine($"[UIDeclutter] Copied {patchName} to Data folder.");
+                    DataFolder.PrintMo2PatchNote(patchPath);
                     return PatchRunResult.Success;
                 }
                 else

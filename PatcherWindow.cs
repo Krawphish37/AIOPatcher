@@ -47,13 +47,18 @@ namespace StarfieldMutagenMultiTool
         int mwhSelection;       // 0=None, 1=P&M, 2=PO, 3=MO
         bool isDstgoSelected, isDsmSelected, isUIDeclutterSelected, isOmodMergerSelected;
 
-        readonly string dataDirectory = "";
+        string dataDirectory = "";
         readonly LogBoxWriter logWriter = new();
         readonly System.Windows.Forms.Timer logTimer = new() { Interval = 100 };
         bool running;
         bool refreshing;
 
+        readonly Panel page = new() { Dock = DockStyle.Fill, AutoScroll = true };
+        readonly TableLayoutPanel root = new() { ColumnCount = 1, Padding = new Padding(12) }; // the rows; FitRows sets its size
         readonly CheckBox cbSns, cbSnsp, cbMr, cbMwh, cbMwhPistols, cbMwhMelee, cbDstgo, cbDsm, cbDeclutter, cbOmodMerger;
+        readonly TextBox dataBox = new() { ReadOnly = true, Width = 520, TabStop = false }; // no TabStop: it would start out highlighted
+        readonly Button dataButton = new() { Text = "Change...", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        readonly Label dataNote = new() { AutoSize = true, ForeColor = Color.DimGray, Anchor = AnchorStyles.Left };
         readonly ComboBox targetBox = new() { DropDownStyle = ComboBoxStyle.DropDown, Width = 520, AutoCompleteMode = AutoCompleteMode.SuggestAppend, AutoCompleteSource = AutoCompleteSource.ListItems };
         // GrowAndShrink: an AutoSize button only grows by default, so the DPI scaling would leave it double size
         readonly Button browseButton = new() { Text = "Browse...", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
@@ -81,7 +86,8 @@ namespace StarfieldMutagenMultiTool
         readonly TextBox logBox = new()
         {
             Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill,
-            Font = new Font("Consolas", 9f), BackColor = Color.FromArgb(24, 24, 24), ForeColor = Color.Gainsboro, MaxLength = int.MaxValue
+            Font = new Font("Consolas", 9f), BackColor = Color.FromArgb(24, 24, 24), ForeColor = Color.Gainsboro, MaxLength = int.MaxValue,
+            MinimumSize = new Size(0, 80)
         };
 
         PatcherWindow()
@@ -112,7 +118,6 @@ namespace StarfieldMutagenMultiTool
             cbDeclutter = Option("DSTGO UI Declutter (Creates patch to hide quality name, Empty 1,2,3, and Reticle/Beam in item card and workbench UI)");
             cbOmodMerger = Option("OMOD Merger (Merges conflicting OMOD overrides into single omod_merger_patch.esm)");
 
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(12), AutoScroll = false };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
             root.Controls.Add(new Label { AutoSize = true, Text = "- Select options below to create a compatibility patch for your Mod.\n- Choose only the options you want.", Margin = new Padding(3, 0, 3, 6) });
@@ -121,7 +126,9 @@ namespace StarfieldMutagenMultiTool
             root.Controls.Add(Group("DarkStar:", null, cbDstgo, cbDsm));
             root.Controls.Add(Group("Utilities:", "Utilities must be used alone. Selecting one will disable other options.", cbDeclutter, cbOmodMerger));
 
-            targetRow = Row(new Label { Text = "Target mod:", AutoSize = true, Anchor = AnchorStyles.Left }, targetBox, browseButton);
+            // Both labels at least as wide as the longer one, so the two boxes line up
+            root.Controls.Add(Row(new Label { Text = "Data folder:", AutoSize = true, MinimumSize = new Size(80, 0), Anchor = AnchorStyles.Left }, dataBox, dataButton, dataNote));
+            targetRow = Row(new Label { Text = "Target mod:", AutoSize = true, MinimumSize = new Size(80, 0), Anchor = AnchorStyles.Left }, targetBox, browseButton);
             root.Controls.Add(targetRow);
             root.Controls.Add(cbBaseHolsters);
             root.Controls.Add(cbLongMeleeHolsters);
@@ -132,19 +139,10 @@ namespace StarfieldMutagenMultiTool
             root.Controls.Add(logBox);
             for (int i = 0; i < root.Controls.Count - 1; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            Controls.Add(root);
+            page.Controls.Add(root);
+            Controls.Add(page);
 
-            try
-            {
-                dataDirectory = new Mutagen.Bethesda.Installs.GameLocator().GetDataDirectory(GameRelease.Starfield).Path;
-                var plugins = Directory.GetFiles(dataDirectory, "*.esm").Select(Path.GetFileName).OfType<string>()
-                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
-                targetBox.Items.AddRange(plugins);
-            }
-            catch (Exception ex)
-            {
-                statusLabel.Text = "Could not find the Starfield Data folder: " + ex.Message;
-            }
+            LoadDataFolder();
 
             targetBox.TextChanged += (_, _) => { statusLabel.Text = ""; RefreshView(); };
             targetBox.SelectedIndexChanged += (_, _) => { statusLabel.Text = ""; RefreshView(); };
@@ -152,7 +150,11 @@ namespace StarfieldMutagenMultiTool
             cbLongMeleeHolsters.CheckedChanged += (_, _) => statusLabel.Text = "";
             multiplierBox.ValueChanged += (_, _) => statusLabel.Text = "";
             browseButton.Click += (_, _) => BrowseForTarget();
+            dataButton.Click += (_, _) => ChangeDataFolder();
             createButton.Click += async (_, _) => await CreatePatch();
+            ClientSizeChanged += (_, _) => FitRows();
+            WheelScrollsWindow(targetBox);
+            WheelScrollsWindow(multiplierBox);
 
             Console.SetOut(logWriter);
             logTimer.Tick += (_, _) => FlushLog();
@@ -161,6 +163,7 @@ namespace StarfieldMutagenMultiTool
             RefreshView();
             ResumeLayout(false);
             PerformLayout();
+            FitRows(); // once more: ResumeLayout scaled the size FitRows had set along with everything else
         }
 
         // Never open bigger than the screen's free area (taskbar excluded), e.g. on a laptop at 150%
@@ -175,6 +178,23 @@ namespace StarfieldMutagenMultiTool
                 CenterToScreen();
             }
         }
+
+        // The rows fill the window. On a small laptop screen they need more height than there is: then the window scrolls, and Create
+        // patch stays in reach.
+        void FitRows()
+        {
+            if (ClientSize.Height == 0) return; // minimized
+            int needed = root.GetPreferredSize(new Size(ClientSize.Width, 0)).Height;
+            root.Size = needed <= ClientSize.Height ? ClientSize : new Size(ClientSize.Width - SystemInformation.VerticalScrollBarWidth, needed);
+        }
+
+        // While the window scrolls, the mouse wheel must not change the mod or the multiplier it passes over
+        void WheelScrollsWindow(Control box) => box.MouseWheel += (_, e) =>
+        {
+            if (!page.VerticalScroll.Visible || targetBox.DroppedDown) return;
+            ((HandledMouseEventArgs)e).Handled = true;
+            page.AutoScrollPosition = new Point(0, -page.AutoScrollPosition.Y - e.Delta);
+        };
 
         CheckBox Option(string text)
         {
@@ -361,8 +381,56 @@ namespace StarfieldMutagenMultiTool
                 foreach (var cb in new[] { cbSns, cbSnsp, cbMr, cbMwh, cbMwhPistols, cbMwhMelee, cbDstgo, cbDsm, cbDeclutter, cbOmodMerger, cbBaseHolsters, cbLongMeleeHolsters })
                     cb.Enabled = !running;
                 multiplierBox.Enabled = !running;
+                dataButton.Enabled = !running;
+                FitRows();
             }
             finally { refreshing = false; }
+        }
+
+        // Shows the Data folder in use and lists its plugins: at the start, and again after Change...
+        void LoadDataFolder()
+        {
+            string target = targetBox.Text;
+            targetBox.Items.Clear();
+            dataDirectory = DataFolder.Find();
+            dataBox.Text = dataDirectory.Length > 0 ? dataDirectory : DataFolder.Named;
+            dataNote.Text = DataFolder.Note;
+            string problem = DataFolder.Named.Length > 0 ? "There is no Starfield.esm in that folder. Use Change... to pick another." : "Couldn't find Starfield's Data folder. Use Change... to pick it.";
+            if (dataDirectory.Length > 0)
+            {
+                try
+                {
+                    targetBox.Items.AddRange(Directory.GetFiles(dataDirectory, "*.esm").Select(Path.GetFileName).OfType<string>()
+                        .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray());
+                }
+                catch (Exception ex) // no right to list it, or a drive that went away
+                {
+                    dataDirectory = "";
+                    problem = "Couldn't read the Data folder: " + ex.Message;
+                }
+            }
+            if (dataDirectory.Length == 0)
+            {
+                statusLabel.Text = problem;
+                statusLabel.ForeColor = Color.Firebrick;
+            }
+            targetBox.Text = target;
+        }
+
+        // For a copy of the game that isn't the installed one. The choice lasts until the window closes; --data does the same from the start.
+        void ChangeDataFolder()
+        {
+            using var dialog = new FolderBrowserDialog { Description = "Choose Starfield's folder or its Data folder", UseDescriptionForTitle = true, ShowNewFolderButton = false, InitialDirectory = dataDirectory };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (DataFolder.Check(dialog.SelectedPath).Length == 0)
+            {
+                MessageBox.Show(this, $"There is no Starfield.esm in\n{dialog.SelectedPath}\n\nChoose Starfield's folder or its Data folder.", "Not Starfield's Data folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            DataFolder.Named = dialog.SelectedPath;
+            statusLabel.Text = "";
+            LoadDataFolder();
+            RefreshView();
         }
 
         void BrowseForTarget()
@@ -388,7 +456,10 @@ namespace StarfieldMutagenMultiTool
 
             if (!declutter && !c.IsPureOmodMerger && !File.Exists(c.TargetPath))
             {
-                MessageBox.Show(this, $"Could not find '{c.TargetInput}' in the Data folder.\nUse Browse to pick the file.", "Target mod not found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                string what = DataFolder.Same(Path.GetDirectoryName(c.TargetPath), dataDirectory) ? $"'{c.TargetInput}' in the Data folder" : $"'{c.TargetPath}'";
+                string mo2 = DataFolder.StartedByMo2 ? "\n\nIn Mod Organizer 2, make sure the mod is enabled in the left list, then start the patcher again."
+                    : "\n\nIf you use Mod Organizer 2, start the patcher from MO2: it shows your mods only to programs it starts.";
+                MessageBox.Show(this, $"Could not find {what}.\nUse Browse to pick the file.{mo2}", "Target mod not found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 

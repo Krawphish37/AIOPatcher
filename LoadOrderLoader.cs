@@ -24,14 +24,15 @@ namespace StarfieldMutagenMultiTool
 
         /// <param name="dataFolder">Starfield Data folder.</param>
         /// <param name="excludeFileName">The patch being written, so an old copy of it is never loaded.</param>
-        /// <param name="rootPlugins">Slim mode roots: file names in the Data folder or full paths. Null = full mode.</param>
-        public static IGameEnvironment<IStarfieldMod, IStarfieldModGetter> Build(string dataFolder, string excludeFileName, IEnumerable<string>? rootPlugins = null)
+        /// <param name="rootPlugins">Slim mode roots: file names in the Data folder or full paths. Null = full mode. A root in Data that isn't enabled is loaded all the same, at its place in plugins.txt: the patch is then the one it gets when it's enabled.</param>
+        /// <param name="pickedOutsideData">The target's file name when it was picked outside Data: a plugin of the same name in Data is left out, or it would be patched in its place.</param>
+        public static IGameEnvironment<IStarfieldMod, IStarfieldModGetter> Build(string dataFolder, string excludeFileName, IEnumerable<string>? rootPlugins = null, string? pickedOutsideData = null)
         {
             var availableFiles = new HashSet<ModKey>();
             foreach (var file in Directory.GetFiles(dataFolder, "*.*"))
             {
                 string fileName = Path.GetFileName(file);
-                if (fileName.Equals(excludeFileName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (fileName.Equals(excludeFileName, StringComparison.OrdinalIgnoreCase) || fileName.Equals(pickedOutsideData, StringComparison.OrdinalIgnoreCase)) continue;
                 if (file.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".esp", StringComparison.OrdinalIgnoreCase))
                 {
                     availableFiles.Add(ModKey.FromNameAndExtension(fileName));
@@ -39,10 +40,14 @@ namespace StarfieldMutagenMultiTool
             }
 
             HashSet<ModKey>? neededSet = rootPlugins == null ? null : CollectRootsAndMasters(dataFolder, rootPlugins);
+            var roots = rootPlugins == null ? new List<ModKey>() : rootPlugins.Select(r => ModKey.FromNameAndExtension(Path.GetFileName(r))).ToList();
+            var listed = new HashSet<ModKey>();
+            var notEnabled = new List<ModKey>();
             int totalEnabled = 0;
             int keptCount = 0;
 
             var builder = GameEnvironment.Typical.Builder<IStarfieldMod, IStarfieldModGetter>(StarfieldRelease.Starfield.ToGameRelease())
+                .WithTargetDataFolder(dataFolder) // without it Mutagen looks for the installed game again, whatever folder we were given
                 .TransformLoadOrderListings(listings =>
                 {
                     var validListings = new List<ILoadOrderListingGetter>();
@@ -83,15 +88,25 @@ namespace StarfieldMutagenMultiTool
                     // Keep plugins.txt order so master sorting by load-order position is unchanged
                     foreach (var l in listings)
                     {
-                        if (!l.Enabled) continue; // skip disabled mods
-                        totalEnabled++;
+                        listed.Add(l.ModKey);
+                        if (!l.Enabled && !roots.Contains(l.ModKey)) continue; // skip disabled mods
+                        if (l.Enabled) totalEnabled++;
                         if (validListings.Any(v => v.ModKey == l.ModKey)) continue; // skip duplicates
                         if (neededSet != null && !neededSet.Contains(l.ModKey)) continue; // slim mode: not the target or one of its masters
 
                         if (ModAndMastersExist(l.ModKey))
                         {
-                            validListings.Add(l);
+                            validListings.Add(l.Enabled ? l : new LoadOrderListing(l.ModKey, true));
+                            if (!l.Enabled) notEnabled.Add(l.ModKey);
                         }
+                    }
+
+                    // A root that plugins.txt doesn't list at all goes last, the target (the first root) after DarkStar
+                    foreach (var root in Enumerable.Reverse(roots))
+                    {
+                        if (listed.Contains(root) || validListings.Any(v => v.ModKey == root) || !ModAndMastersExist(root)) continue;
+                        validListings.Add(new LoadOrderListing(root, true));
+                        notEnabled.Add(root);
                     }
 
                     keptCount = validListings.Count;
@@ -102,7 +117,8 @@ namespace StarfieldMutagenMultiTool
 
             // Mutagen (fixes.17) leaves out a plugin it can't read and the plugins that need it as a master; count only what loaded.
             // PatchRun prints a warning line for each one left out.
-            int droppedCount = env.LoadOrder.GetLoadErrors().Select(e => e.ModKey).Distinct().Count();
+            var dropped = env.LoadOrder.GetLoadErrors().Select(e => e.ModKey).ToHashSet();
+            int droppedCount = dropped.Count;
             int loadedCount = keptCount - droppedCount;
             string notLoaded = droppedCount > 0 ? $", {droppedCount} not loaded (see below)" : "";
 
@@ -113,6 +129,10 @@ namespace StarfieldMutagenMultiTool
             else
             {
                 Console.WriteLine($"  -> [System] Full load order: {loadedCount} plugins loaded{notLoaded}.");
+            }
+            foreach (var mod in notEnabled.Where(m => !dropped.Contains(m)))
+            {
+                Program.CPrint($"  -> [Notice] {mod.FileName} isn't enabled in your load order. The patch can be made anyway; enable it before you play.");
             }
 
             return env;
