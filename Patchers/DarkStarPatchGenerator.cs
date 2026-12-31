@@ -371,7 +371,7 @@ namespace StarfieldMutagenMultiTool
             ctx.Isolation = new Mk3AmmoIsolation(ctx.TargetMod, ctx.PatchMod, ctx.LinkCache, "mod_DarkStar_Mk3_", "co_DarkStar_Mk3_", "DarkStar_Mk3_", id => UniqueId(ctx, id));
             ctx.VolatileAmmo = new ModVolatileAmmo(darkstarMod, ctx.PatchMod, ctx.LinkCache, dsm: false, id => UniqueId(ctx, id));
             state.Mk3Isolation = ctx.Isolation;
-            state.FinishMk3 = () => ctx.Isolation.Finish(ctx.VolatileAmmo.Finish());
+            state.FinishMk3 = () => ModVolatileAmmo.FinishAll(ctx.VolatileAmmo, ctx.Isolation);
 
             // Vanilla items darkstar.esm already upgrades: when the mod overrides one, don't make a second Mk version of it.
             var dsUpgradedBases = new HashSet<FormKey>();
@@ -408,8 +408,8 @@ namespace StarfieldMutagenMultiTool
             Console.WriteLine("Cloning Weapons (Mk.II & Mk.III) and generating Ecosystem Data (OMODs, Datums, FLSTs)...");
             foreach (var weapon in ctx.TargetMod.Weapons)
             {
-                if (!UniversalItemFilter.IsValidWeapon(weapon, ctx.LinkCache) || AlreadyUpgraded(weapon) || UniversalItemFilter.SkipUntyped(weapon)) continue;
-                BuildWeapon(weapon, ctx);
+                if (!UniversalItemFilter.IsValidWeapon(weapon, ctx.LinkCache) || AlreadyUpgraded(weapon)) continue;
+                if (UniversalItemFilter.WithType(weapon) is { } typed) BuildWeapon(typed, ctx);
             }
 
             Console.WriteLine("Cloning Armors (Mk.II) and generating Ecosystem Data (OMODs, Datums, FLSTs)...");
@@ -497,6 +497,7 @@ namespace StarfieldMutagenMultiTool
             var mk2 = patchMod.Weapons.DuplicateInAsNewRecord(baseWeapon);
             mk2.EditorID = UniqueId(ctx, $"DarkStar_Mk2_{x}");
             ApplyCommonWeaponEdits(mk2, $"{name} Mk.II", isMelee, kwMk2.FormKey);
+            AmmoLists.Correct(mk2, false, ctx.TargetMod, linkCache, ctx.VolatileAmmo);
             ApplyWeaponAppr(mk2, isMelee);
             mk2.BaseValue = (uint)MathF.Round(baseWeapon.BaseValue * 1.25f, MidpointRounding.AwayFromZero);
             if (isMelee)
@@ -555,6 +556,7 @@ namespace StarfieldMutagenMultiTool
                 var mk3 = patchMod.Weapons.DuplicateInAsNewRecord(baseWeapon);
                 mk3.EditorID = UniqueId(ctx, $"DarkStar_Mk3_{x}");
                 ApplyCommonWeaponEdits(mk3, $"{name} Mk.III", isMelee, kwMk3.FormKey);
+                AmmoLists.Correct(mk3, true, ctx.TargetMod, linkCache, ctx.VolatileAmmo);
                 ApplyWeaponAppr(mk3, isMelee);
                 ApplyMk3Parts(mk3, kind, isLauncher, isShotgunGun);
 
@@ -595,7 +597,8 @@ namespace StarfieldMutagenMultiTool
                 {
                     mk3.AmmoType.SetTo(vol.Volatile);
                     FormKey vileList = vol.DefaultVileList;
-                    if (baseWeapon.AmmoList != null && !baseWeapon.AmmoList.IsNull && VileListByVanillaList.TryGetValue(baseWeapon.AmmoList.FormKey, out var exact)) vileList = exact;
+                    // The weapon's own Vile list, when it really hands out this ammo (darkstar.esm's Pacifier one doesn't)
+                    if (mk3.AmmoList is { IsNull: false } && VileListByVanillaList.TryGetValue(mk3.AmmoList.FormKey, out var exact) && AmmoLists.HandsOutOnly(exact, vol.Volatile, linkCache)) vileList = exact;
                     if (mk3.AmmoList == null) mk3.AmmoList = new FormLinkNullable<ILeveledItemGetter>();
                     mk3.AmmoList.SetTo(vileList);
                 }

@@ -361,7 +361,7 @@ namespace StarfieldMutagenMultiTool.Patchers
             var isolation = new Mk3AmmoIsolation(targetMod, patchMod, linkCache, "mod_DSM_Mk3_", "co_DSM_Mk3_", "DSM_Mk3_", UniqueId, AddDsmGate);
             var volatileAmmo = new ModVolatileAmmo(dsmMod, patchMod, linkCache, dsm: true, UniqueId);
             state.Mk3Isolation = isolation;
-            state.FinishMk3 = () => isolation.Finish(volatileAmmo.Finish());
+            state.FinishMk3 = () => ModVolatileAmmo.FinishAll(volatileAmmo, isolation);
 
             Console.WriteLine("\nGenerating DarkStar Manufacturing 3.0 (DSM) patch...");
 
@@ -381,8 +381,8 @@ namespace StarfieldMutagenMultiTool.Patchers
             {
                 if (!UniversalItemFilter.IsValidWeapon(weapon, linkCache)) continue;
                 if (weapon.FormKey.ModKey != targetMod.ModKey && dsmUpgradedBases.Contains(weapon.FormKey)) { skipped++; continue; }
-                if (UniversalItemFilter.SkipUntyped(weapon)) continue;
-                BuildWeapon(weapon, targetMod, patchMod, linkCache, multiplier, isolation, volatileAmmo, ref omods, ref cobjs, ref mk3s);
+                if (UniversalItemFilter.WithType(weapon) is not { } typed) continue;
+                BuildWeapon(typed, targetMod, patchMod, linkCache, multiplier, isolation, volatileAmmo, ref omods, ref cobjs, ref mk3s);
                 weapons++;
             }
 
@@ -435,6 +435,7 @@ namespace StarfieldMutagenMultiTool.Patchers
             var mk2 = patchMod.Weapons.DuplicateInAsNewRecord(baseWeapon);
             mk2.EditorID = $"DSM_Mk2_{x}";
             ApplyCommonWeaponEdits(mk2, name + " Mk.II", isMelee, kwMk2.FormKey);
+            AmmoLists.Correct(mk2, false, targetMod, linkCache, volatileAmmo);
             ApplyWeaponAppr(mk2, isMelee, addPca: wType == WeaponType.Laser || wType == WeaponType.Particle);
             if (isMelee) mk2.AttackDamage = MathF.Round(baseWeapon.AttackDamage * 2.5f, MidpointRounding.AwayFromZero);
             else if (baseWeapon.AmmoCapacity > 0) mk2.AmmoCapacity = (uint)MathF.Round(baseWeapon.AmmoCapacity * 1.5f, MidpointRounding.AwayFromZero);
@@ -472,6 +473,7 @@ namespace StarfieldMutagenMultiTool.Patchers
             var mk3 = patchMod.Weapons.DuplicateInAsNewRecord(baseWeapon);
             mk3.EditorID = $"DSM_Mk3_{x}";
             ApplyCommonWeaponEdits(mk3, name + " Mk.III", isMelee, kwMk3.FormKey);
+            AmmoLists.Correct(mk3, true, targetMod, linkCache, volatileAmmo);
             ApplyWeaponAppr(mk3, isMelee, addPca: true);
             mk3.Keywords!.RemoveAll(k => k.FormKey == KwBallistic);
             if (!mk3.Keywords.Any(k => k.FormKey == KwParticleBeam)) mk3.Keywords.Add(KwParticleBeam.ToLink<IKeywordGetter>());
@@ -496,7 +498,8 @@ namespace StarfieldMutagenMultiTool.Patchers
             {
                 mk3.AmmoType.SetTo(vol.VolatileAmmo);
                 FormKey vileList = vol.DefaultVileList;
-                if (baseWeapon.AmmoList != null && !baseWeapon.AmmoList.IsNull && VileListByVanillaList.TryGetValue(baseWeapon.AmmoList.FormKey, out var exact)) vileList = exact;
+                // The weapon's own Vile list, when it really hands out this ammo (darkstar.esm's Pacifier one doesn't)
+                if (mk3.AmmoList is { IsNull: false } && VileListByVanillaList.TryGetValue(mk3.AmmoList.FormKey, out var exact) && AmmoLists.HandsOutOnly(exact, vol.VolatileAmmo, linkCache)) vileList = exact;
                 if (mk3.AmmoList == null) mk3.AmmoList = new FormLinkNullable<ILeveledItemGetter>();
                 mk3.AmmoList.SetTo(vileList);
             }

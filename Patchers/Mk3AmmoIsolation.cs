@@ -47,6 +47,7 @@ namespace StarfieldMutagenMultiTool.Patchers
         private readonly List<(AObjectModification Clone, (FormKey Ammo, bool OwnVolatile) Load)> _pendingClones = new();
         private readonly List<(Weapon Mk3, FormKey Keyword, (FormKey Ammo, bool OwnVolatile) Load)> _pendingWeapons = new();
         private readonly List<(ObjectModFormLinkIntProperty<Weapon.Property> Property, FormKey Ammo)> _pendingAmmo = new();
+        private readonly List<(WeaponModification Clone, ObjectModFormLinkIntProperty<Weapon.Property> Property, Weapon Mk3)> _ammoLists = new();
 
         /// <summary>The copied parts and recipes, each with the mod's own record it was copied from (in the order they were made).</summary>
         public List<(AObjectModification Copy, IAObjectModificationGetter Original)> CopiedParts { get; } = new();
@@ -135,7 +136,16 @@ namespace StarfieldMutagenMultiTool.Patchers
                 for (int i = 0; i < clone.TargetOmodKeywords!.Count; i++)
                     clone.TargetOmodKeywords[i] = new FormLink<IKeywordGetter>(Counterpart(clone.TargetOmodKeywords[i].FormKey, load));
             foreach (var (property, ammo) in _pendingAmmo)
-                if (volatileByAmmo.TryGetValue(ammo, out var made)) property.Record.SetTo(property.Property == Weapon.Property.AmmoType ? made.Ammo : made.List);
+                if (volatileByAmmo.TryGetValue(ammo, out var made)) property.Record.SetTo(made.Ammo);
+        }
+
+        /// <summary>Points every copied part that sets an ammo list at the Mk.III's own list, once all lists are final. A Mk.III without a
+        /// list: the copy sets none either.</summary>
+        public void FinishAmmoLists()
+        {
+            foreach (var (clone, property, mk3) in _ammoLists)
+                if (mk3.AmmoList is { IsNull: false }) property.Record.SetTo(mk3.AmmoList.FormKey);
+                else clone.Properties.Remove(property);
         }
 
         /// <summary>Returns the number of OMODs and recipes it added. OwnVolatile: this Mk.III gets a new Volatile version of its ammo.</summary>
@@ -223,11 +233,14 @@ namespace StarfieldMutagenMultiTool.Patchers
                 {
                     // The ammo, and the list the gun is handed out with: both the Mk.III's own
                     if (prop is not ObjectModFormLinkIntProperty<Weapon.Property> fl) continue;
-                    if (fl.Property == Weapon.Property.AmmoType) fl.Record.SetTo(targetMk3Ammo);
-                    else if (fl.Property == Weapon.Property.AmmoList && weapMk3.AmmoList is { IsNull: false }) fl.Record.SetTo(weapMk3.AmmoList.FormKey);
+                    if (fl.Property == Weapon.Property.AmmoList) _ammoLists.Add(((WeaponModification)clone, fl, weapMk3)); // set in FinishAmmoLists
+                    else if (fl.Property == Weapon.Property.AmmoType)
+                    {
+                        fl.Record.SetTo(targetMk3Ammo);
+                        if (ownVolatile) _pendingAmmo.Add((fl, targetMk3Ammo));
+                    }
                     else continue;
                     fl.FunctionType = ObjectModProperty.FormLinkFunctionType.Set;
-                    if (ownVolatile) _pendingAmmo.Add((fl, targetMk3Ammo));
                 }
                 map[baseOmod.FormKey] = clone;
                 _sharedClones[(baseOmod.FormKey, load)] = clone;

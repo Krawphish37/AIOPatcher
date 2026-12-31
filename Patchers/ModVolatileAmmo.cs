@@ -29,20 +29,35 @@ namespace StarfieldMutagenMultiTool.Patchers
         private readonly bool _dsm;
         private readonly Func<string, string> _uniqueId;
         private readonly List<(Weapon Mk3, FormKey Ammo)> _wanted = new();
+        private readonly List<Weapon> _listWanted = new();
+        private readonly HashSet<FormKey> _madeAmmo = new();
 
         public ModVolatileAmmo(IStarfieldModGetter darkStar, StarfieldMod patchMod, ILinkCache linkCache, bool dsm, Func<string, string> uniqueId)
         {
             _darkStar = darkStar; _patchMod = patchMod; _linkCache = linkCache; _dsm = dsm; _uniqueId = uniqueId;
         }
 
+        /// <summary>The last records of a DSTGO or DSM patch, in this order for good: a record that already has a FormID in someone's save
+        /// must keep it when the patch is made again.</summary>
+        public static void FinishAll(ModVolatileAmmo ammo, Mk3AmmoIsolation parts)
+        {
+            parts.Finish(ammo.Finish());
+            ammo.FinishLists();
+            parts.FinishAmmoLists();
+        }
+
         /// <summary>Give this Mk.III a Volatile version of its own ammo. Only a mod's own caliber gets one: a Bethesda ammo that
         /// DarkStar has no Volatile version of keeps its ammo, as in the official patches.</summary>
         public bool Want(Weapon mk3)
         {
-            if (mk3.AmmoType == null || mk3.AmmoType.IsNull || DarkstarPatchGenerator.IsBethesdaPlugin(mk3.AmmoType.FormKey.ModKey)) return false;
+            if (mk3.AmmoType == null || mk3.AmmoType.IsNull || DarkstarPatchGenerator.IsBethesdaPlugin(mk3.AmmoType.FormKey.ModKey)
+                || AmmoLists.IsBuiltIn(mk3.AmmoType.FormKey, _linkCache)) return false;
             _wanted.Add((mk3, mk3.AmmoType.FormKey));
             return true;
         }
+
+        /// <summary>Give this Mk.II or Mk.III a new list for its own ammo, because the mod has none (AmmoLists.Correct).</summary>
+        public void WantList(Weapon mk) => _listWanted.Add(mk);
 
         /// <summary>Makes the ammo, its recipe and its list. Returns base ammo -> Volatile ammo and its list.</summary>
         public IReadOnlyDictionary<FormKey, (FormKey Ammo, FormKey List)> Finish()
@@ -70,20 +85,39 @@ namespace StarfieldMutagenMultiTool.Patchers
                 recipe.ConstructibleComponents![0].Component.SetTo(guns.Key);
                 recipe.CreatedObject.SetTo(ammo.FormKey);
 
-                var list = _patchMod.LeveledItems.DuplicateInAsNewRecord(moldList);
-                list.EditorID = _uniqueId(_dsm ? $"LLW_Ammo_Vile_{tag}" : $"llw_DarkStar_Ammo_Vile_{tag}");
-                list.Entries![0].Reference.SetTo(ammo.FormKey);
-
+                var list = NewList(moldList, _dsm ? $"LLW_Ammo_Vile_{tag}" : $"llw_DarkStar_Ammo_Vile_{tag}", ammo.FormKey);
                 foreach (var (mk3, _) in guns)
                 {
                     mk3.AmmoType.SetTo(ammo.FormKey);
                     mk3.AmmoList ??= new FormLinkNullable<ILeveledItemGetter>();
-                    mk3.AmmoList.SetTo(list.FormKey);
+                    mk3.AmmoList.SetTo(list);
                 }
-                made[guns.Key] = (ammo.FormKey, list.FormKey);
+                made[guns.Key] = (ammo.FormKey, list);
+                _madeAmmo.Add(ammo.FormKey);
                 Console.WriteLine($"  -> Volatile ammo made for the mod's own caliber: {ammo.Name} ({guns.Count()} Mk.III weapons).");
             }
             return made;
+        }
+
+        /// <summary>Makes the lists for a mod's own ammo that has none. The very last step, after Mk3AmmoIsolation.Finish, so every record
+        /// of an older patch keeps its FormID. A Mk.III that just got Volatile ammo has its list already.</summary>
+        public void FinishLists()
+        {
+            foreach (var guns in _listWanted.Where(mk => !_madeAmmo.Contains(mk.AmmoType.FormKey)).GroupBy(mk => mk.AmmoType.FormKey))
+            {
+                if (!_darkStar.LeveledItems.TryGetValue(new FormKey(_darkStar.ModKey, MoldList), out var moldList) || moldList.Entries?.Count is not > 0) return;
+                string tag = _linkCache.TryResolve<IAmmunitionGetter>(guns.Key, out var ammo) && ammo.EditorID != null ? ammo.EditorID : $"Ammo_{guns.Key.ID:X6}";
+                var list = NewList(moldList, _dsm ? $"LLW_DSM_Ammo_{tag}" : $"llw_DarkStar_Ammo_{tag}", guns.Key);
+                foreach (var mk in guns) mk.AmmoList!.SetTo(list);
+            }
+        }
+
+        private FormKey NewList(ILeveledItemGetter mold, string editorId, FormKey ammo)
+        {
+            var list = _patchMod.LeveledItems.DuplicateInAsNewRecord(mold);
+            list.EditorID = _uniqueId(editorId);
+            list.Entries![0].Reference.SetTo(ammo);
+            return list.FormKey;
         }
     }
 }

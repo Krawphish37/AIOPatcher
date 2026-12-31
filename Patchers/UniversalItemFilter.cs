@@ -251,16 +251,39 @@ namespace StarfieldMutagenMultiTool.Patchers
         }
 
 
-        /// <summary>A weapon with no type keyword (ballistic, laser, particle, EM, explosive or melee) isn't built properly: DarkStar can't
-        /// tell which upgrades it needs, so the DSTGO and DSM generators say so and skip it (1.0.2). An EM weapon that only its damage
-        /// type shows as such still counts.</summary>
-        public static bool SkipUntyped(IWeaponGetter wpn)
+        // Vanilla ammo -> the type of every Bethesda gun that fires it (checked in Starfield.esm and ShatteredSpace.esm, 2026-12-31).
+        // The heavy particle fuse is also the EM Novablast's; EM guns are told by their damage first.
+        private static readonly Dictionary<uint, uint> TypeKeywordByAmmo = new()
         {
-            if (GetWeaponType(wpn) != WeaponType.Unknown) return false;
-            var em = new FormKey(new ModKey("Starfield", ModType.Master), 0x023190); // dtEM
-            if (wpn.AttackDamage <= 0 && wpn.DamageTypes?.Any(d => d.DamageType.FormKey == em) == true) return false;
-            Program.CPrint($"  -> [Warning] Skipped {wpn.EditorID ?? wpn.FormKey.ToString()}: it has no weapon type (ballistic, laser, particle, EM or melee). Its mod needs to set one.");
-            return true;
+            { 0x2B5598, KwBallistic }, { 0x0547A1, KwBallistic }, { 0x2B558D, KwBallistic }, { 0x2B5590, KwBallistic }, // .45, 12g, 7.62, 6.5
+            { 0x2B5599, KwBallistic }, { 0x2B4AFC, KwBallistic }, { 0x2B558F, KwBallistic }, { 0x2B559A, KwBallistic }, // .43, 15x25 CLL, .65 MI, .43 MI
+            { 0x2B5597, KwBallistic }, { 0x2B5594, KwBallistic }, { 0x2B5596, KwBallistic }, { 0x2B558E, KwBallistic }, // .50, rivet, .50 MI, 7.5
+            { 0x2B559C, KwBallistic }, { 0x2B4AFB, KwBallistic }, { 0x2B5595, KwBallistic }, { 0x04AD3E, KwBallistic }, // .27, caseless shell, 11, 7.77
+            { 0x2B559B, KwBallistic }, { 0x2B5592, 0x04C922 },                                                         // 9x39; 40mm XPL: WeaponTypeExplosive
+            { 0x00E8EC, 0x092A84 }, { 0x2BAE3F, 0x092A84 }, { 0x014CBC, 0x092A84 },                                     // laser cartridges, Cutter: WeaponTypeLaser
+            { 0x2B558A, 0x27BAFE }, { 0x2B558B, 0x27BAFE },                                                            // particle fuses: WeaponTypeParticleBeam
+        };
+        private const uint KwBallistic = 0x092A86; // WeaponTypeBallistic
+
+        /// <summary>The weapon as the DSTGO and DSM generators should read it. A gun with no type keyword gets the one its ammo implies, on a
+        /// copy in memory, so its Mk.II and Mk.III carry it. A gun with neither a type nor a vanilla ammo isn't built
+        /// properly: DarkStar can't tell which upgrades it needs, so it is named in the log and skipped (null).</summary>
+        public static IWeaponGetter? WithType(IWeaponGetter wpn)
+        {
+            if (GetWeaponType(wpn) != WeaponType.Unknown) return wpn;
+            var starfield = new ModKey("Starfield", ModType.Master);
+            var em = new FormKey(starfield, 0x023190); // dtEM
+            if (wpn.AttackDamage <= 0 && wpn.DamageTypes?.Any(d => d.DamageType.FormKey == em) == true) return wpn;
+            string name = wpn.EditorID ?? wpn.FormKey.ToString();
+            if (wpn.AmmoType.FormKey.ModKey == starfield && TypeKeywordByAmmo.TryGetValue(wpn.AmmoType.FormKey.ID, out uint keyword))
+            {
+                var typed = wpn.DeepCopy();
+                (typed.Keywords ??= new()).Add(new FormLink<IKeywordGetter>(new FormKey(starfield, keyword)));
+                Program.CPrint($"  -> [Notice] {name} has no weapon type. Its ammo tells it: {GetWeaponType(typed)}.");
+                return typed;
+            }
+            Program.CPrint($"  -> [Warning] Skipped {name}: it has no weapon type (ballistic, laser, particle, EM or melee), and its ammo doesn't tell. Its mod needs to set one.");
+            return null;
         }
 
         public static bool IsValidWeapon(IWeaponGetter wpn, Mutagen.Bethesda.Plugins.Cache.ILinkCache linkCache)
