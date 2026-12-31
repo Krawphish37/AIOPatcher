@@ -328,6 +328,7 @@ namespace StarfieldMutagenMultiTool
             public Dictionary<string, FormKey> LegendaryTwins = new(StringComparer.OrdinalIgnoreCase);
             public HashSet<FormKey> InjectedByTargetLists = new();
             public HashSet<string> UsedEditorIds = new(StringComparer.OrdinalIgnoreCase);
+            public ModVolatileAmmo VolatileAmmo = null!;
             public Mk3AmmoIsolation Isolation = null!; // shared with DSM (Mk3AmmoIsolation.cs); built once per run
             public List<IMajorRecordGetter> TargetRecords = new(); // every record of the target, read once (creator gates + NPC leveling)
             public List<WeaponRow> WeaponRows = new();
@@ -368,6 +369,9 @@ namespace StarfieldMutagenMultiTool
                 ctx.LinkCache = mods.ToImmutableLinkCache();
             }
             ctx.Isolation = new Mk3AmmoIsolation(ctx.TargetMod, ctx.PatchMod, ctx.LinkCache, "mod_DarkStar_Mk3_", "co_DarkStar_Mk3_", "DarkStar_Mk3_", id => UniqueId(ctx, id));
+            ctx.VolatileAmmo = new ModVolatileAmmo(darkstarMod, ctx.PatchMod, ctx.LinkCache, dsm: false, id => UniqueId(ctx, id));
+            state.Mk3Isolation = ctx.Isolation;
+            state.FinishMk3 = () => ctx.Isolation.Finish(ctx.VolatileAmmo.Finish());
 
             // Vanilla items darkstar.esm already upgrades: when the mod overrides one, don't make a second Mk version of it.
             var dsUpgradedBases = new HashSet<FormKey>();
@@ -404,7 +408,7 @@ namespace StarfieldMutagenMultiTool
             Console.WriteLine("Cloning Weapons (Mk.II & Mk.III) and generating Ecosystem Data (OMODs, Datums, FLSTs)...");
             foreach (var weapon in ctx.TargetMod.Weapons)
             {
-                if (!UniversalItemFilter.IsValidWeapon(weapon, ctx.LinkCache) || AlreadyUpgraded(weapon)) continue;
+                if (!UniversalItemFilter.IsValidWeapon(weapon, ctx.LinkCache) || AlreadyUpgraded(weapon) || UniversalItemFilter.SkipUntyped(weapon)) continue;
                 BuildWeapon(weapon, ctx);
             }
 
@@ -484,7 +488,7 @@ namespace StarfieldMutagenMultiTool
                 : isMelee ? Mk3Kind.Melee
                 : wType == WeaponType.Laser ? Mk3Kind.Laser
                 : wType == WeaponType.Particle ? Mk3Kind.Particle
-                : Mk3Kind.Ballistic; // ballistic, launchers and untyped guns
+                : Mk3Kind.Ballistic; // ballistic guns and launchers
             int anchor = FindLevelAnchor(baseWeapon, linkCache);
             FormKey reticle = PickReticleOmod(baseWeapon, isMelee, group, isShotgun, wType);
 
@@ -586,6 +590,7 @@ namespace StarfieldMutagenMultiTool
                     if (mk3.AttackDamage > 0) AddOrRaiseDamageType(mk3, DtPiercing, 1u);
                 }
 
+                bool ownVolatile = false;
                 if (ballisticLike && !baseWeapon.AmmoType.IsNull && VolatileAmmoByBaseAmmo.TryGetValue(baseWeapon.AmmoType.FormKey, out var vol))
                 {
                     mk3.AmmoType.SetTo(vol.Volatile);
@@ -594,6 +599,7 @@ namespace StarfieldMutagenMultiTool
                     if (mk3.AmmoList == null) mk3.AmmoList = new FormLinkNullable<ILeveledItemGetter>();
                     mk3.AmmoList.SetTo(vileList);
                 }
+                else if (ballisticLike) ownVolatile = ctx.VolatileAmmo.Want(mk3); // a mod's own caliber gets a Volatile version of its own
                 if (ballisticLike && !isLauncher && !HasModOwnProjectile(baseWeapon))
                 {
                     // Particle projectile by type on every ballistic Mk.III (darkstar.esm: 15 rifle, 14 pistol, 6 shotgun).
@@ -611,7 +617,7 @@ namespace StarfieldMutagenMultiTool
                 var mk3Set = BuildWeaponQualitySet(ctx, x, "Mk3", "Mk.III", kwMk3.FormKey, mult, archetype, isLauncher, isMelee, isMk3: true);
                 var mk3Any = BuildWeaponTiersAny(ctx, x, "Mk3", "Mk.III", mk3Set, mk3Levels);
                 RebuildWeaponTemplates(mk3, mk3Any.FormKey, mk3Set[0].FormKey, mk3Set[8].FormKey, reticle, isMelee, ctx);
-                var (isoOmods, isoCobjs) = ctx.Isolation.Isolate(baseWeapon, mk3, kwMk3.FormKey); // our rule (decision D5), not darkstar.esm's
+                var (isoOmods, isoCobjs) = ctx.Isolation.Isolate(baseWeapon, mk3, ownVolatile); // our rule (decision D5), not darkstar.esm's
                 ctx.Omods += isoOmods;
                 ctx.Cobjs += isoCobjs;
                 var datum3 = BuildDatum(ctx, $"EquipDatum_DarkStar_Mk3_Weapon_{x}", mk3.FormKey, mk3Set.Select(o => o.FormKey).ToArray(), mk3Levels);
@@ -739,7 +745,7 @@ namespace StarfieldMutagenMultiTool
 
         // Bethesda's own plugins, from the starfield-official-masters skill: base game, editions, DLC, updates
         // and Bethesda's Verified Creations. kgcdoom.esm (At Hell's Gate) isn't Bethesda-made, so it counts as a mod.
-        private static bool IsBethesdaPlugin(ModKey mod)
+        internal static bool IsBethesdaPlugin(ModKey mod)
         {
             string n = mod.FileName.String;
             return n.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase)
@@ -1509,7 +1515,7 @@ namespace StarfieldMutagenMultiTool
             return s.Length == 0 ? "Mod" : s;
         }
 
-        private static string SanitizeString(string input)
+        internal static string SanitizeString(string input)
         {
             if (string.IsNullOrEmpty(input)) return input;
             return System.Text.RegularExpressions.Regex.Replace(input, @"<ID=[^>]+>", string.Empty).Trim();

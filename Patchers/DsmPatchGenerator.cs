@@ -359,6 +359,9 @@ namespace StarfieldMutagenMultiTool.Patchers
                 cobj.Conditions.Insert(0, LevelCond(1));
             }
             var isolation = new Mk3AmmoIsolation(targetMod, patchMod, linkCache, "mod_DSM_Mk3_", "co_DSM_Mk3_", "DSM_Mk3_", UniqueId, AddDsmGate);
+            var volatileAmmo = new ModVolatileAmmo(dsmMod, patchMod, linkCache, dsm: true, UniqueId);
+            state.Mk3Isolation = isolation;
+            state.FinishMk3 = () => isolation.Finish(volatileAmmo.Finish());
 
             Console.WriteLine("\nGenerating DarkStar Manufacturing 3.0 (DSM) patch...");
 
@@ -378,7 +381,8 @@ namespace StarfieldMutagenMultiTool.Patchers
             {
                 if (!UniversalItemFilter.IsValidWeapon(weapon, linkCache)) continue;
                 if (weapon.FormKey.ModKey != targetMod.ModKey && dsmUpgradedBases.Contains(weapon.FormKey)) { skipped++; continue; }
-                BuildWeapon(weapon, targetMod, patchMod, linkCache, multiplier, isolation, ref omods, ref cobjs, ref mk3s);
+                if (UniversalItemFilter.SkipUntyped(weapon)) continue;
+                BuildWeapon(weapon, targetMod, patchMod, linkCache, multiplier, isolation, volatileAmmo, ref omods, ref cobjs, ref mk3s);
                 weapons++;
             }
 
@@ -412,7 +416,7 @@ namespace StarfieldMutagenMultiTool.Patchers
         // =====================================================================
 
         private static void BuildWeapon(IWeaponGetter baseWeapon, IStarfieldModGetter targetMod, StarfieldMod patchMod,
-            ILinkCache<IStarfieldMod, IStarfieldModGetter> linkCache, float multiplier, Mk3AmmoIsolation isolation, ref int omods, ref int cobjs, ref int mk3s)
+            ILinkCache<IStarfieldMod, IStarfieldModGetter> linkCache, float multiplier, Mk3AmmoIsolation isolation, ModVolatileAmmo volatileAmmo, ref int omods, ref int cobjs, ref int mk3s)
         {
             string x = baseWeapon.EditorID ?? $"Weapon_{baseWeapon.FormKey.ID:X6}";
             string name = SanitizeString(baseWeapon.Name?.String ?? x);
@@ -486,7 +490,8 @@ namespace StarfieldMutagenMultiTool.Patchers
                 mk3.DamageTypes.Add(dt);
             }
 
-            // Ammo: DSM Volatile ammo and its Vile list when DSM knows the caliber, else the gun keeps its own ammo.
+            // Ammo: DSM Volatile ammo and its Vile list when DSM knows the caliber; a mod's own caliber gets a Volatile version of its own.
+            bool ownVolatile = false;
             if (!baseWeapon.AmmoType.IsNull && VolatileAmmoByBaseAmmo.TryGetValue(baseWeapon.AmmoType.FormKey, out var vol))
             {
                 mk3.AmmoType.SetTo(vol.VolatileAmmo);
@@ -495,6 +500,7 @@ namespace StarfieldMutagenMultiTool.Patchers
                 if (mk3.AmmoList == null) mk3.AmmoList = new FormLinkNullable<ILeveledItemGetter>();
                 mk3.AmmoList.SetTo(vileList);
             }
+            else if (!isEnergy) ownVolatile = volatileAmmo.Want(mk3); // never a particle launcher, as in DSTGO
 
             // Particle projectile by type. DSM also puts it on its 2 launchers; we don't (decision 22, changed 2026-10-22;
             // bug report #32): it has no explosion, so launchers keep the base weapon's own rocket while still loading Volatile ammo.
@@ -511,7 +517,7 @@ namespace StarfieldMutagenMultiTool.Patchers
             var mk3TiersAny = BuildWeaponTiersAny(patchMod, x, "Mk3", "Mk.III", mk3Quality, mk3Levels);
             omods++;
             RebuildWeaponTemplate(mk3, mk3TiersAny.FormKey, reticleOmod, isMelee, linkCache);
-            var (isoOmods, isoCobjs) = isolation.Isolate(baseWeapon, mk3, kwMk3.FormKey);
+            var (isoOmods, isoCobjs) = isolation.Isolate(baseWeapon, mk3, ownVolatile);
             omods += isoOmods;
             cobjs += isoCobjs;
 

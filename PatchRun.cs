@@ -399,6 +399,7 @@ namespace StarfieldMutagenMultiTool
                 {
                     SwapNSavePatcher.RunUnifiedPatcherLogic(state);
                 }
+                state.FinishMk3?.Invoke(); // last: its new records must not move any other record's FormID
             }
             catch (Exception ex)
             {

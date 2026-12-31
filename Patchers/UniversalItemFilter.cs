@@ -251,6 +251,18 @@ namespace StarfieldMutagenMultiTool.Patchers
         }
 
 
+        /// <summary>A weapon with no type keyword (ballistic, laser, particle, EM, explosive or melee) isn't built properly: DarkStar can't
+        /// tell which upgrades it needs, so the DSTGO and DSM generators say so and skip it (1.0.2). An EM weapon that only its damage
+        /// type shows as such still counts.</summary>
+        public static bool SkipUntyped(IWeaponGetter wpn)
+        {
+            if (GetWeaponType(wpn) != WeaponType.Unknown) return false;
+            var em = new FormKey(new ModKey("Starfield", ModType.Master), 0x023190); // dtEM
+            if (wpn.AttackDamage <= 0 && wpn.DamageTypes?.Any(d => d.DamageType.FormKey == em) == true) return false;
+            Program.CPrint($"  -> [Warning] Skipped {wpn.EditorID ?? wpn.FormKey.ToString()}: it has no weapon type (ballistic, laser, particle, EM or melee). Its mod needs to set one.");
+            return true;
+        }
+
         public static bool IsValidWeapon(IWeaponGetter wpn, Mutagen.Bethesda.Plugins.Cache.ILinkCache linkCache)
         {
             string editorId = wpn.EditorID ?? wpn.FormKey.ToString();

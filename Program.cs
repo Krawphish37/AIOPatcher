@@ -23,6 +23,8 @@ namespace StarfieldMutagenMultiTool
         public StarfieldMod? PatchMod { get; set; }
         public IStarfieldModGetter? DarkstarMod { get; set; }
         public IStarfieldModGetter? DsmMod { get; set; } // DarkStar Manufacturing; kept apart from DarkstarMod (TGO) on purpose
+        internal Patchers.Mk3AmmoIsolation? Mk3Isolation { get; set; } // the copied Mk.III parts, which SwapNSave gives loose mods too
+        internal Action? FinishMk3 { get; set; } // set by the DSTGO and DSM generators, run by PatchRun after every other step
 
         // User Configuration
         public float MythicMultiplier { get; set; }
@@ -701,28 +703,6 @@ namespace StarfieldMutagenMultiTool
         // ------------------------------------------------------------------------
         // UNIFIED PATCHER ENGINE (DEEP CLONE OVERRIDE IMPLEMENTATION)
         // ------------------------------------------------------------------------
-
-        public static bool IsNonsense(string edid, string fullName)
-        {
-            string uEdid = edid.ToUpper();
-            string uFull = fullName.ToUpper();
-            if (uFull.Contains("EFFECTS")) return true;
-
-            string[] tier1 = { "TEMPLATE", "DONOTUSE", "CUT_MOD", "MOD_NULL", "_TEST", "QUALITY",
-                               "TIER", "SKIN", "OUTPOST", "SHIP", "SUIT", "HELMET", "PACK", "CLOTHING",
-                               "APPAREL", "AVM", "MODGROUP", "BOT_MODEL", "ENV_MOD", "LDCREATUREMOD",
-                               "CCT", "CLOTHES", "FLORA_POD", "MOD_FLOR", "LEGENDARY", "ASPIRATIONAL",
-                               "NEUROAMP", "SE_FAB08", "SQ_TREASUREMAP", "SMSSET", "SMOD", "NGPLUS",
-                               "ENEMY", "ELITECREW", "EFFECTS", "MOD_MAG_", "MOD_BARREL_", "MOD_RECEIVER_",
-                               "MOD_GRIP_", "MOD_STOCK_", "MOD_OPTICS_", "MOD_MUZZLE_", "MOD_INTERNAL_",
-                               "MOD_LASER_", "MOD_ENERGY_" };
-
-            if (tier1.Any(t => uEdid.Contains(t))) return true;
-            if (uEdid.Contains("OLDEARTH") || uEdid.Contains("OLDWORLD") || uEdid.Contains("ARMORPIERCING") || uEdid.Contains("ARMOR_PIERCING")) return false;
-            if (uEdid.Contains("OLDMOD") || uEdid.Contains("_OLD_") || uEdid.Contains("OLD_MOD") || uEdid.Contains("MOD_OLD") || uEdid.Contains("ARMOR")) return true;
-
-            return false;
-        }
 
         public static bool IsStandard(string edid, string fullName)
         {

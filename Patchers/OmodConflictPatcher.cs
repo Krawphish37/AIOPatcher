@@ -20,9 +20,9 @@ namespace StarfieldMutagenMultiTool.Patchers
     //    so keyword A and keyword B are two properties; includes are matched by the OMOD they include;
     //  - when two plugins change the same thing (same property and function, or the same include), the later one wins.
     // Widened 2026-11-19 (your call) from properties, includes and the loose mod to the rest of the OMOD:
-    //  - keyword lists merge the same way: Target OMOD Keywords, Attach Parent Slots, Filter Keywords and the keywords
+    //  - keyword lists merge the same way: Attach Parent Slots, Filter Keywords and the keywords
     //    under Base Form Components;
-    //  - single values take the last plugin that changed them from the base: Attach Point, Priority, Max Rank,
+    //  - single values take the last plugin that changed them from the base: Target OMOD Keywords (as a whole list), Attach Point, Priority, Max Rank,
     //    Level Tier Scaled Offset, record flags, Filter, Name, Description and Model;
     //  - the EditorID, scripts, the other components and the two unknown values stay the winner's.
     public static class OmodConflictPatcher
@@ -121,7 +121,8 @@ namespace StarfieldMutagenMultiTool.Patchers
                 }
 
                 // --- Keyword lists (every OMOD type): each plugin's own additions and removals against the base ---
-                var mergedTargetKeywords = MergeKeys(baseOmod.TargetOmodKeywords, later.Select(o => o.TargetOmodKeywords));
+                // Target keywords aren't added up: an item must have all of them, so two plugins' keywords on one part would fit neither's gun (1.0.2)
+                var mergedTargetKeywords = LastChanged(Keys(baseOmod.TargetOmodKeywords), later.Select(o => Keys(o.TargetOmodKeywords)), (a, b) => a.SequenceEqual(b));
                 bool targetKeywordsChanged = !mergedTargetKeywords.SequenceEqual(Keys(winner.TargetOmodKeywords));
                 var mergedAttachSlots = MergeKeys(baseOmod.AttachParentSlots, later.Select(o => o.AttachParentSlots));
                 bool attachSlotsChanged = !mergedAttachSlots.SequenceEqual(Keys(winner.AttachParentSlots));
